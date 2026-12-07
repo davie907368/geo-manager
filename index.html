@@ -35,11 +35,12 @@ async function persist(next,explicit=false){
   const clean=normalize(next);
   if(storeAvailable.local){let actual;try{actual=localStorage.getItem(STORE_KEY)}catch(e){storeAvailable.local=false;storeWarning='보조 저장소 접근 실패. 외부 JSON 백업이 필요합니다.'}
    if(storeAvailable.local&&actual!==storeBase.local){storeLock='stale';storeWarning='다른 탭에서 보조 저장소가 변경되었습니다. 새로고침 후 확인하세요.';throw Error(storeWarning)}}
+  if(mode==='local'&&!storeAvailable.local)throw Error('보조 저장소 접근 실패. 현재 저장본은 변경하지 않았습니다.');
   if(mode==='none'){storeLock='';storeRev='';storeSaved='';storeMirror=false;storeWarning='저장소 접근 불가: 현재 탭의 메모리에만 반영됩니다.';return}
   const rev=storeRevision(),savedAt=new Date().toISOString(),ancestors=[...new Set([storeRev,...storeLineage].filter(Boolean))].slice(0,20),record={...clean,_geoStorage:{rev,savedAt,ancestors}};
   const before=storeRawBefore(storeBase.idb,clean),localBefore=storeRawBefore(storeBase.local,clean);
   if(mode==='idb'){
-   try{await storeIdbWrite(record,storeBase.idb,before)}catch(e){if(/다른 탭/.test(e.message)){storeLock='stale';storeWarning=e.message}throw e}
+   try{await storeIdbWrite(record,storeBase.idb,before)}catch(e){if(/다른 탭/.test(e.message))storeLock='stale';storeWarning='기본 저장소 저장 실패: '+e.message;throw e}
    storeBase.idb=record;if(before!==undefined)storePrev.idb=before;
   }
   let mirrorError='';
@@ -48,7 +49,7 @@ async function persist(next,explicit=false){
     if(localStorage.getItem(STORE_KEY)!==storeBase.local)throw Error('다른 탭의 보조 저장본 변경');
     if(localBefore!==undefined){try{const prev=JSON.stringify(localBefore);localStorage.setItem(STORE_PREV,prev);storePrev.local=prev}catch{mirrorError='보조 저장소의 이전 사본 저장 실패'}}
     const str=JSON.stringify(record);localStorage.setItem(STORE_KEY,str);storeBase.local=str;
-   }catch(e){if(mode==='local')throw Error('브라우저 저장 실패: '+e.message);mirrorError='보조 저장소 저장 실패: '+e.message;if(/다른 탭/.test(e.message))storeLock='stale'}
+   }catch(e){if(mode==='local'){storeWarning='브라우저 저장 실패: '+e.message;throw Error(storeWarning)}mirrorError='보조 저장소 저장 실패: '+e.message;if(/다른 탭/.test(e.message))storeLock='stale'}
   }
   storeRev=rev;storeLineage=ancestors;storeSaved=savedAt;if(storeLock!=='stale')storeLock='';
   storeWarning=mirrorError||(mode==='local'?'IndexedDB에 접근할 수 없어 보조 저장소만 사용 중입니다.':!storeAvailable.local?'보조 저장소에 접근할 수 없습니다.':'');
@@ -83,7 +84,7 @@ async function boot(){
  state=plan.chosen?plan.chosen.n:normalize(SEED);storeSetSelected(plan.chosen);storeLock=plan.lock;storeWarning=plan.reason;storeBackup=[bm1,bm2].filter(Boolean).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0]||null;storeRefreshFlags();
  // Upgrade only a validated current record. Never persist a seed merely because storage is empty.
  if(!storeLock&&plan.chosen&&mode!=='none'&&(!storeRev||!storeMirror&&storeAvailable.idb&&storeAvailable.local)){
-  const prior=storeWarning;try{await persist(state);if(prior&&!storeWarning)storeWarning=prior+' 안전 사본을 생성했습니다.'}catch(e){storeWarning='기존 데이터는 화면에 유지했지만 안전 사본 생성 실패: '+e.message}
+  try{await persist(state)}catch(e){storeWarning='기존 데이터는 화면에 유지했지만 안전 사본 생성 실패: '+e.message}
  }else if(!storeLock){storeWarning=mode==='idb'?(storeAvailable.local?'':'보조 저장소 접근 불가'):mode==='local'?'IndexedDB 접근 불가: 보조 저장본만 사용 중':'저장소 접근 불가'}
  $('quickAdd').onclick=()=>navTo('edit');$('quickBackup').onclick=backup;
  window.addEventListener('beforeunload',e=>{if(dirty||storeBusy||mode==='none'&&storeUseful(state)){e.preventDefault();e.returnValue=''}});
